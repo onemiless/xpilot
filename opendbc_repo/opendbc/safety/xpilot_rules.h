@@ -45,7 +45,7 @@ static bool xpilot_non_car_mode(uint16_t mode) {
 static bool xpilot_mode_owned(uint32_t addr) {
   // Union of Tesla RX/TX inventories and selective forwarding addresses, on every bus/length.
   static const uint32_t owned[] = {0x118U, 0x145U, 0x155U, 0x257U, 0x27DU, 0x286U,
-                                 0x2B9U, 0x311U, 0x370U, 0x3DFU, 0x488U};
+                                 0x2B9U, 0x311U, 0x370U, 0x39BU, 0x3DFU, 0x488U};
   bool found = false;
   for (uint8_t i = 0U; i < (sizeof(owned) / sizeof(owned[0])); i++) {
     found = found || (owned[i] == addr);

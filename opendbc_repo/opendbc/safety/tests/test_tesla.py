@@ -69,6 +69,11 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
   def _get_steer_cmd_angle_max(self, speed):
     return get_max_angle_vm(max(speed, 1), self.VM, CarControllerParams)
 
+  def test_fwd_hook(self):
+    # The blacklist describes OP ownership; disengaged OEM passthrough is AP1.
+    self.safety.set_controls_allowed(True)
+    super().test_fwd_hook()
+
   def setUp(self):
     super().setUp()
     self.VM = VehicleModel(get_safety_CP())
@@ -248,6 +253,7 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
 
   def test_autopark_summon_behavior(self):
     for autopark_state in range(16):
+      self.setUp()  # Each state starts a new manoeuvre, not the previous latch.
       self._rx(self._pcm_status_msg(False, 0))
 
       # We shouldn't allow controls if Autopark is an active state
@@ -262,7 +268,15 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
       self.assertNotEqual(autopark_active, self._tx(self._long_control_msg(0, acc_state=self.acc_states["ACC_CANCEL_GENERIC_SILENT"])))
       self.assertNotEqual(autopark_active or not self.LONGITUDINAL, self._tx(self._long_control_msg(0, acc_state=self.acc_states["ACC_ON"])))
 
-      # Regain controls when Autopark disables
+      # A completed manoeuvre cannot synthesize a new cruise enable. Require
+      # cruise off and 200 ms of fresh OEM NONE before the next driver edge.
+      if autopark_active:
+        self._rx(self._pcm_status_msg(True, 0))
+        self.assertFalse(self.safety.get_controls_allowed())
+      for i in range(12):
+        self.safety.set_timer(1_000_000 + i * 20_000)
+        self._rx(self._pcm_status_msg(False, 0))
+        self._rx(self._angle_cmd_msg(0, False, increment_timer=False, bus=2))
       self._rx(self._pcm_status_msg(True, 0))
       self.assertTrue(self.safety.get_controls_allowed())
       self.assertTrue(self._tx(self._angle_cmd_msg(0, False)))
@@ -285,12 +299,14 @@ class TestTeslaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest, 
     no_lkas_msg_cam = self._angle_cmd_msg(0, state=True, bus=2)
     lkas_msg_cam = self._angle_cmd_msg(0, state=self.steer_control_types['LANE_KEEP_ASSIST'], bus=2)
 
-    # stock system sends no LKAS -> no forwarding, and OP is allowed to TX
+    # OP owns steering -> ordinary stock steering is blocked.
+    self._rx(self._pcm_status_msg(True))
     self.assertEqual(1, self._rx(no_lkas_msg_cam))
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, no_lkas_msg_cam.addr))
     self.assertTrue(self._tx(no_lkas_msg))
 
     # stock system sends LKAS -> forwarding, and OP is not allowed to TX
+    self.safety.set_controls_allowed(False)
     self.assertEqual(1, self._rx(lkas_msg_cam))
     self.assertEqual(0, self.safety.safety_fwd_hook(2, lkas_msg_cam.addr))
     self.assertFalse(self._tx(no_lkas_msg))
@@ -420,6 +436,7 @@ class TestTeslaLongitudinalSafety(TestTeslaSafetyBase):
     aeb_msg_cam = self._long_control_msg(10, aeb_event=1, bus=2)
 
     # stock system sends no AEB -> no forwarding, and OP is allowed to TX
+    self.safety.set_controls_allowed(True)
     self.assertEqual(1, self._rx(no_aeb_msg_cam))
     self.assertEqual(-1, self.safety.safety_fwd_hook(2, no_aeb_msg_cam.addr))
     self.assertTrue(self._tx(no_aeb_msg))

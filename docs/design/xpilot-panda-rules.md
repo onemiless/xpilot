@@ -124,7 +124,7 @@ a template becomes valid again only on matching car RX, never a host refresh.
 
 Tesla mode owns all addresses in its TX and RX inventory, plus forwarded/blocked
 0x27D, independent of bus/length/configuration. Current set: 0x118, 0x145, 0x155,
-0x257, 0x27D, 0x286, 0x2B9, 0x311, 0x370, 0x3DF, 0x488. Loader rejects these
+0x257, 0x27D, 0x286, 0x2B9, 0x311, 0x370, 0x39B, 0x3DF, 0x488. Loader rejects these
 TX addresses and duplicate TX addresses. Mode-owned TX always uses only the mode
 hook, with its existing whitelist bus/length gate. For non-mode TX, exactly one
 matching rule decides; absent match blocks. Rules require TESLA, vehicle bus,

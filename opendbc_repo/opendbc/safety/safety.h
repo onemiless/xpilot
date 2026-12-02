@@ -188,6 +188,9 @@ bool safety_rx_hook(const CANPacket_t *msg) {
   if (valid && whitelisted) {
     current_hooks->rx(msg);
   }
+  if ((current_safety_mode == SAFETY_TESLA) && (msg->addr == 0x39bU) && (msg->bus == 2U)) {
+    valid = tesla_maneuver_status_rx(msg);
+  }
   // Rules observe valid RX without changing mode state.
   if (valid) {
     xpilot_rules_rx(msg);
