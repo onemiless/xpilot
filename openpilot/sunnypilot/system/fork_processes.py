@@ -16,7 +16,7 @@ from openpilot.tesla import plugins
 
 def _gate(process, condition) -> None:
   official = process.should_run
-  process.should_run = lambda started, params, CP: condition(params) and official(started, params, CP)
+  process.should_run = lambda started, params, CP: official(started, params, CP) and condition(params)
 
 
 def apply_fork_processes(procs: list, only_onroad) -> list:
@@ -28,7 +28,7 @@ def apply_fork_processes(procs: list, only_onroad) -> list:
   for name in ("mapd", "mapd_manager", "map_osm"):
     _gate(by_name[name], lambda params: not plugins.holds(params, "source:map"))
   # mapd_manager is the sole liveMapDataSP publisher, including onroad.
-  _gate(by_name["map_osm"], lambda params: False)
+  by_name["map_osm"].should_run = lambda started, params, CP: False
   role_procs = {n: by_name[n] for names in plugins.ROLE_PROCESSES.values() for n in names}
   procs = [p for p in procs if p.name not in role_procs] + [
     PythonProcess("alert_output", "openpilot.sunnypilot.system.alert_output",

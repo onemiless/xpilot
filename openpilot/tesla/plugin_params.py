@@ -12,6 +12,9 @@ from openpilot.tesla import manifest as mf
 STORE_TYPES = {"BOOL", "INT", "FLOAT", "STRING", "JSON"}
 _SETTLE_NS = 20_000_000
 _CACHE: dict[tuple[str, str], tuple[int, int, int, int, bool, object]] = {}
+_DIR_CACHE: dict[str, tuple[int, int, int, bool, frozenset[str]]] = {}
+_DEFAULTS: dict[tuple[str, str], object] = {}
+_BAD_DEFAULT = object()
 
 
 def installed_specs() -> dict[str, dict]:
@@ -58,31 +61,74 @@ class ParamsView:
   def _path(self, key: str):
     return mf.INSTALL_DIR / ".params" / key
 
+  @staticmethod
+  def _default(kind: str, spec: dict):
+    if "default" not in spec:
+      return None
+    raw = str(spec["default"])
+    if kind == "JSON":
+      try:
+        return _decode(kind, raw)
+      except ValueError:
+        return None
+    dk = (kind, raw)
+    if (val := _DEFAULTS.get(dk)) is None and dk not in _DEFAULTS:
+      try:
+        val = _decode(kind, raw)
+      except ValueError:
+        val = _BAD_DEFAULT
+      _DEFAULTS[dk] = val
+    return None if val is _BAD_DEFAULT else val
+
+  @staticmethod
+  def _entries(pdir_str: str) -> frozenset[str]:
+    try:
+      dst = os.stat(pdir_str)
+    except FileNotFoundError:
+      _DIR_CACHE.pop(pdir_str, None)
+      return frozenset()
+    dsig = (dst.st_ino, dst.st_mtime_ns)
+    if (dc := _DIR_CACHE.get(pdir_str)) is not None and dc[:2] == dsig and dc[3]:
+      return dc[4]
+    try:
+      names = frozenset(os.listdir(pdir_str))
+    except FileNotFoundError:
+      _DIR_CACHE.pop(pdir_str, None)
+      return frozenset()
+    now = time.monotonic_ns()
+    if dc is not None and dc[:2] == dsig and dc[4] == names:
+      _DIR_CACHE[pdir_str] = (*dsig, dc[2], now - dc[2] >= _SETTLE_NS, names)
+    else:
+      _DIR_CACHE[pdir_str] = (*dsig, now, False, names)
+    return names
+
   def get(self, key, block=False, return_default=False):
     if key not in self._specs:
       return self._p.get(key, **self._kw(block, return_default=return_default))
     spec = self._specs[key]
     kind = spec["type"]
-    path = self._path(key)
-    cache_key = (str(path), kind)
+    pdir_str = f"{mf.INSTALL_DIR}/.params"
+    path_str = f"{pdir_str}/{key}"
+    cache_key = (path_str, kind)
+    if key not in self._entries(pdir_str):
+      _CACHE.pop(cache_key, None)
+      return self._default(kind, spec) if return_default else None
     try:
-      st = path.stat()
+      st = os.stat(path_str)
     except FileNotFoundError:
       _CACHE.pop(cache_key, None)
-      if not return_default or "default" not in spec:
-        return None
-      try:
-        return _decode(kind, str(spec["default"]))
-      except ValueError:
-        return None
+      _DIR_CACHE.pop(pdir_str, None)
+      return self._default(kind, spec) if return_default else None
     sig = (st.st_ino, st.st_mtime_ns, st.st_size)
     if kind != "JSON" and (cached := _CACHE.get(cache_key)) is not None and cached[:3] == sig and cached[4]:
       return cached[5]
     try:
-      raw = path.read_text()
+      with open(path_str, encoding="utf-8") as f:
+        raw = f.read()
       val = _decode(kind, raw)
     except FileNotFoundError:
       _CACHE.pop(cache_key, None)
+      _DIR_CACHE.pop(pdir_str, None)
       return None
     except ValueError:
       return None
@@ -105,6 +151,7 @@ class ParamsView:
     path = self._path(key)
     kind = self._specs[key]["type"]
     _CACHE.pop((str(path), kind), None)
+    _DIR_CACHE.pop(str(path.parent), None)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{key}.")
     try:
@@ -116,6 +163,7 @@ class ParamsView:
     finally:
       if os.path.exists(tmp):
         os.unlink(tmp)
+    _DIR_CACHE.pop(str(path.parent), None)
 
   def put_bool(self, key, value, block=False):
     if key not in self._specs:
@@ -127,4 +175,6 @@ class ParamsView:
       return self._p.remove(key)
     path = self._path(key)
     _CACHE.pop((str(path), self._specs[key]["type"]), None)
+    _DIR_CACHE.pop(str(path.parent), None)
     path.unlink(missing_ok=True)
+    _DIR_CACHE.pop(str(path.parent), None)

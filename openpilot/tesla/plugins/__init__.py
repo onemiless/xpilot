@@ -316,7 +316,7 @@ def processes(core: set[str] | None = None, role_procs: dict | None = None) -> l
           allowed[n].add(cls.NAME)
     for n, proc in given.items():
       should_run = proc.should_run
-      proc.should_run = lambda started, params, CP, run=should_run, r=role, owners=allowed[n]: owner(params, r) in owners and run(started, params, CP)
+      proc.should_run = lambda started, params, CP, run=should_run, r=role, owners=allowed[n]: bool(owners) and run(started, params, CP) and owner(params, r) in owners
       procs.append(proc)
   for cls in PLUGINS:
     try:
@@ -332,7 +332,7 @@ def processes(core: set[str] | None = None, role_procs: dict | None = None) -> l
         cloudlog.error(f"xpilot plugin {cls.NAME}: process {proc.name} not claimed, not started")
         continue
       should_run = proc.should_run
-      proc.should_run = lambda started, params, CP, run=should_run, name=cls.NAME: name in resolve(params)[0] and run(started, params, CP)
+      proc.should_run = lambda started, params, CP, run=should_run, c=cls, name=cls.NAME: is_enabled(c, params) and name in resolve(params)[0] and run(started, params, CP)
       procs.append(proc)
       names.add(proc.name)
   return procs
