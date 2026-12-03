@@ -26,6 +26,7 @@ struct OwnerHandle : PandaCommsHandle {
   }
 };
 struct OwnerPanda : Panda {
+  using Panda::long_owner_capable;
   OwnerHandle *transport;
   OwnerPanda() { auto h = std::make_unique<OwnerHandle>(); transport = h.get(); handle = std::move(h); }
 };
