@@ -3,6 +3,7 @@ from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
+from opendbc.car.tesla.stock_maneuver import StockManeuver
 from opendbc.car.tesla.values import DBC, CANBUS, GEAR_MAP, STEER_THRESHOLD, TeslaFlags
 
 from opendbc.sunnypilot.car.tesla.carstate_ext import CarStateExt
@@ -20,6 +21,10 @@ class CarState(CarStateBase, CarStateExt):
     self.autopark = False
     self.autopark_prev = False
     self.cruise_enabled_prev = False
+    self.stock_maneuver = StockManeuver()
+    self.op_engaged = False
+    self.maneuver_times = {'steer': 0, 'cruise': 0, 'status': 0}
+    self.maneuver_status_counter = None
 
     self.hands_on_level = 0
     self.das_control = None
@@ -76,8 +81,36 @@ class CarState(CarStateBase, CarStateExt):
     cruise_enabled = cruise_state in ("ENABLED", "STANDSTILL", "OVERRIDE", "PRE_FAULT", "PRE_CANCEL")
     self.update_autopark_state(autopark_state, cruise_enabled)
 
+    # Process only new, validated parser samples, in their CAN time order.
+    # Retain a deferred cruise edge while observing; never block its sole edge
+    # with blockPcmEnable then silently drop the driver request (PR6).
+    status = cp_ap_party.vl['DAS_status']
+    steering_control = cp_ap_party.vl['DAS_steeringControl']
+    updates = (
+      (cp_ap_party.ts_nanos['DAS_steeringControl']['DAS_steeringControlType'], 'steer',
+       steering_control['DAS_steeringControlType']),
+      (cp_party.ts_nanos['DI_state']['DI_cruiseState'], 'cruise',
+       (cruise_enabled, autopark_state in ('ACTIVE', 'COMPLETE', 'SELFPARK_STARTED'), self.autopark)),
+      (cp_ap_party.ts_nanos['DAS_status']['DAS_autopilotState'], 'status',
+       (status['DAS_autopilotState'], bool(status['DAS_autoparkWaitingForBrake']))),
+    )
+    driver_blocked = ret.gasPressed or ret.brakePressed
+    if driver_blocked:
+      self.stock_maneuver.interrupt()
+    for ts, kind, value in sorted(updates):
+      if ts > self.maneuver_times[kind]:
+        self.maneuver_times[kind] = ts
+        if kind == 'status':
+          counter = int(status['DAS_statusCounter'])
+          valid = self.maneuver_status_counter is None or counter == (self.maneuver_status_counter + 1) % 16
+          self.maneuver_status_counter = counter
+          if not valid:
+            continue
+        self.stock_maneuver.update(ts, kind, value, self.op_engaged or self.out.cruiseState.enabled, driver_blocked)
+    ret.steeringDisengage |= self.stock_maneuver.blocked
+
     # Match panda safety cruise engaged logic
-    ret.cruiseState.enabled = cruise_enabled and not self.autopark
+    ret.cruiseState.enabled = cruise_enabled and not self.autopark and not self.stock_maneuver.blocked
     if speed_units == "KPH":
       ret.cruiseState.speed = max(cp_party.vl["DI_state"]["DI_digitalSpeed"] * CV.KPH_TO_MS, 1e-3)
     elif speed_units == "MPH":

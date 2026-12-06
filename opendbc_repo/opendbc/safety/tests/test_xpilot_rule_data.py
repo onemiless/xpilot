@@ -7,7 +7,7 @@ tick (0x3C2, bus 1, 8 bytes):
 - Wrong address, bus, or length is not plugin-owned and remains blocked by stock Tesla safety.
 - TX is blocked before an idle mux-1 template exists or after that template is stale.
 - TX is blocked when any non-tick byte or the tick byte's non-tick bits differ from the template.
-- Only tick values 1 and 0x3F are allowed.
+- Only signed tick values +1, +5, -5 (0x3B) and -1 (0x3F) are allowed.
 - A second TX inside 250 ms is blocked and one at the boundary is allowed.
 - controls_allowed false blocks TX.
 - A safety-mode reset clears both the template and rate-limit state.
@@ -124,7 +124,7 @@ class TestTickRuleSafety(XpilotRuleSafetyBase):
       with self.subTest(ticks=ticks):
         self._set_tesla(self.ACTIVE_PARAM_SP)
         self._prime()
-        self.assertEqual(ticks in (1, 0x3F), self._tx(self._tick(ticks)))
+        self.assertEqual(ticks in (1, 5, 0x3B, 0x3F), self._tx(self._tick(ticks)))
 
   def test_rate_limit(self):
     self._prime()

@@ -31,6 +31,113 @@ static bool tesla_autopark = false;
 static bool tesla_stock_ap = false;
 static bool tesla_autopark_prev = false;
 
+// Standby steering is ambiguous until a fresh ordinary-AP status resolves it.
+// This observation is separate from confirmed parking and from G8 long owner.
+static bool tesla_maneuver_candidate = false;
+static bool tesla_maneuver_confirmed = false;
+static uint32_t tesla_maneuver_started = 0U;
+static bool tesla_maneuver_cruise = false;
+static uint32_t tesla_maneuver_cruise_ts = 0U;
+static bool tesla_maneuver_di_seen = false;
+static bool tesla_maneuver_pending = false;
+static uint32_t tesla_maneuver_pending_ts = 0U;
+static bool tesla_maneuver_steer = false;
+static uint32_t tesla_maneuver_steer_ts = 0U;
+static bool tesla_maneuver_summon = false;
+static bool tesla_maneuver_request = false;
+static uint32_t tesla_maneuver_status_ts = 0U;
+static bool tesla_maneuver_status_seen = false;
+static uint8_t tesla_maneuver_status_counter = 0U;
+static uint32_t tesla_maneuver_clear_ts = 0U;
+static bool tesla_maneuver_clearing = false;
+static bool tesla_driver_steering_disengage = false;
+
+static bool tesla_maneuver_blocked(void) {
+  return tesla_maneuver_candidate || tesla_maneuver_confirmed;
+}
+
+static bool tesla_op_inactive(void) {
+  // A safety fault can drop permission while selfdrived is still engaged.
+  // Standby passthrough must not turn that transient into a stock-AP takeover.
+  return !(controls_allowed || controls_allowed_lateral || heartbeat_engaged ||
+           (m_mads_state.system_enabled && heartbeat_engaged_mads));
+}
+
+static void tesla_maneuver_reset(void) {
+  tesla_maneuver_candidate = false;
+  tesla_maneuver_confirmed = false;
+  tesla_maneuver_started = 0U;
+  tesla_maneuver_cruise = false;
+  tesla_maneuver_cruise_ts = 0U;
+  tesla_maneuver_di_seen = false;
+  tesla_maneuver_pending = false;
+  tesla_maneuver_pending_ts = 0U;
+  tesla_maneuver_steer = false;
+  tesla_maneuver_steer_ts = 0U;
+  tesla_maneuver_summon = false;
+  tesla_maneuver_request = false;
+  tesla_maneuver_status_ts = 0U;
+  tesla_maneuver_status_seen = false;
+  tesla_maneuver_status_counter = 0U;
+  tesla_maneuver_clear_ts = 0U;
+  tesla_maneuver_clearing = false;
+  tesla_driver_steering_disengage = false;
+}
+
+static void tesla_maneuver_permissions(bool update_cruise) {
+  bool blocked = tesla_maneuver_blocked();
+  if (update_cruise || blocked) {
+    pcm_cruise_check(tesla_maneuver_cruise && !tesla_autopark && !blocked);
+  }
+  steering_disengage = tesla_driver_steering_disengage || blocked;
+  if (blocked) {
+    controls_allowed_lateral = false;
+    mads_exit_controls(MADS_DISENGAGE_REASON_STEERING_DISENGAGE);
+    mads_button_press = MADS_BUTTON_NOT_PRESSED;
+  }
+}
+
+// Optional 2 Hz status: validate it independently, rather than making its
+// absence a mandatory RX fault on older cars or pretending it runs at 10 Hz.
+// Called by the RX dispatcher; no plugin rule may authorize this address.
+static bool tesla_maneuver_status_rx(const CANPacket_t *msg) {
+  bool valid = false;
+  if (msg_matches(msg, 0x39bU, 2U) && (GET_LEN(msg) == 8U) && (msg->extended == 0U)) {
+    uint8_t sum = 0x9eU;
+    for (int i = 0; i < 7; i++) {
+      sum += msg->data[i];
+    }
+    if (sum == msg->data[7]) {
+      uint32_t now = microsecond_timer_get();
+      uint8_t counter = (msg->data[6] >> 4) & 0xfU;
+      valid = !tesla_maneuver_status_seen ||
+              (counter == ((tesla_maneuver_status_counter + 1U) % 16U));
+      tesla_maneuver_status_counter = counter;
+      if (valid) {
+        bool was_blocked = tesla_maneuver_blocked();
+        tesla_maneuver_status_seen = true;
+        tesla_maneuver_status_ts = now;
+        tesla_maneuver_request = GET_BIT(msg, 26U);
+        int ap_state = msg->data[0] & 0xfU;
+        if (tesla_maneuver_request) {
+          tesla_maneuver_confirmed = true;
+          tesla_maneuver_pending = false;
+        } else if (tesla_maneuver_candidate && !tesla_maneuver_confirmed && tesla_maneuver_pending &&
+                   tesla_maneuver_cruise && (ap_state >= 3) && (ap_state <= 6) &&
+                   (safety_get_ts_elapsed(now, tesla_maneuver_started) > 0U) &&
+                   (safety_get_ts_elapsed(now, tesla_maneuver_pending_ts) <= 1000000U) &&
+                   (safety_get_ts_elapsed(now, tesla_maneuver_cruise_ts) <= 200000U)) {
+          tesla_maneuver_candidate = false;
+          tesla_maneuver_pending = false;
+        } else {
+        }
+        tesla_maneuver_permissions(was_blocked);
+      }
+    }
+  }
+  return valid;
+}
+
 // Detected VEHICLE bus
 extern bool tesla_has_vehicle_bus;
 bool tesla_has_vehicle_bus = false;
@@ -133,6 +240,8 @@ static uint8_t tesla_long_gate(uint8_t target) {
     reason = TESLA_LONG_NOT_CAPABLE;
   } else if (relay_malfunction) {
     reason = TESLA_LONG_RELAY;
+  } else if (tesla_maneuver_blocked()) {
+    reason = TESLA_LONG_AUTOPARK;
   } else if (!cruise_engaged_prev) {
     reason = TESLA_LONG_DISENGAGED;
   } else if (!vehicle_moving) {
@@ -143,7 +252,7 @@ static uint8_t tesla_long_gate(uint8_t target) {
     reason = TESLA_LONG_GAS;
   } else if (brake_pressed) {
     reason = TESLA_LONG_BRAKE;
-  } else if (tesla_autopark_prev || tesla_autopark) {
+  } else if (tesla_autopark_prev || tesla_autopark || tesla_maneuver_blocked()) {
     reason = TESLA_LONG_AUTOPARK;
   } else {
     for (int i = 0; i < current_safety_config.rx_checks_len; i++) {
@@ -195,6 +304,12 @@ static int tesla_long_route(const CANPacket_t *msg, bool valid, bool tx_availabl
   if (tesla_stock_aeb) {
     tesla_long_clear(TESLA_LONG_AEB);
     bus_fwd = 0;
+  } else if (tesla_op_inactive() || tesla_autopark || tesla_maneuver_blocked() || tesla_stock_ap) {
+    if (tesla_long_pending != TESLA_LONG_NONE) {
+      tesla_long_clear(tesla_maneuver_blocked() ? TESLA_LONG_AUTOPARK : TESLA_LONG_DISENGAGED);
+    }
+    bus_fwd = 0;
+    // Do not change the owner or seed a new G8 handoff from parking frames.
   } else if (tesla_long_owner == TESLA_LONG_STOCK) {
     bus_fwd = 0;
     if (valid && tx_available) {
@@ -336,7 +451,8 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
     const int eac_error_code = msg->data[2] >> 4;  // EPAS3S_eacErrorCode
 
     // Disengage on normal user override, or if high angle rate fault from user overriding extremely quickly
-    steering_disengage = (hands_on_level >= 3) || ((eac_status == 0) && (eac_error_code == 9));
+    tesla_driver_steering_disengage = (hands_on_level >= 3) || ((eac_status == 0) && (eac_error_code == 9));
+    steering_disengage = tesla_driver_steering_disengage || tesla_maneuver_blocked();
   }
 
   if (msg_matches(msg, 0x3DFU, 1U)) {
@@ -385,6 +501,11 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
       tesla_autopark = false;
     }
     tesla_autopark_prev = tesla_autopark_now;
+    tesla_maneuver_summon = tesla_autopark_now;
+    if (tesla_autopark) {
+      tesla_maneuver_confirmed = true;
+      tesla_maneuver_pending = false;
+    }
 
     // Cruise state
     int cruise_state = (msg->data[1] >> 4) & 0x07U;
@@ -393,9 +514,18 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
                           (cruise_state == 4) ||  // OVERRIDE
                           (cruise_state == 6) ||  // PRE_FAULT
                           (cruise_state == 7);    // PRE_CANCEL
-    cruise_engaged = cruise_engaged && !tesla_autopark;
-
-    pcm_cruise_check(cruise_engaged);
+    uint32_t now = microsecond_timer_get();
+    if (!cruise_engaged) {
+      tesla_maneuver_pending = false;
+    } else if (!tesla_maneuver_cruise && tesla_maneuver_candidate && !tesla_maneuver_confirmed) {
+      tesla_maneuver_pending = !(gas_pressed || brake_pressed);
+      tesla_maneuver_pending_ts = now;
+    } else {
+    }
+    tesla_maneuver_cruise = cruise_engaged;
+    tesla_maneuver_cruise_ts = now;
+    tesla_maneuver_di_seen = true;
+    tesla_maneuver_permissions(true);
   }
 
   if (msg_matches(msg, 0x155U, 0U)) {
@@ -412,6 +542,33 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
   // DAS_steeringControl
   if (msg_matches(msg, 0x488U, 2U)) {
     int steering_control_type = msg->data[2] >> 5;  // DAS_steeringControlType
+    bool active = steering_control_type != 0;
+    uint32_t now = microsecond_timer_get();
+    if (active && !tesla_maneuver_steer && tesla_op_inactive() && !tesla_maneuver_blocked()) {
+      tesla_maneuver_candidate = true;
+      tesla_maneuver_started = now;
+    }
+    bool clear = tesla_maneuver_blocked() && !active && !tesla_maneuver_cruise && !tesla_maneuver_summon &&
+                 !tesla_maneuver_request && tesla_maneuver_di_seen &&
+                 (safety_get_ts_elapsed(now, tesla_maneuver_cruise_ts) <= 200000U) &&
+                 (!tesla_maneuver_confirmed || !tesla_maneuver_status_seen ||
+                  (safety_get_ts_elapsed(now, tesla_maneuver_status_ts) <= 1000000U));
+    if (clear) {
+      if (!tesla_maneuver_clearing || (safety_get_ts_elapsed(now, tesla_maneuver_steer_ts) > 60000U)) {
+        tesla_maneuver_clearing = true;
+        tesla_maneuver_clear_ts = now;
+      }
+      if (safety_get_ts_elapsed(now, tesla_maneuver_clear_ts) >= 200000U) {
+        tesla_maneuver_candidate = false;
+        tesla_maneuver_confirmed = false;
+        tesla_maneuver_pending = false;
+      }
+    } else {
+      tesla_maneuver_clearing = false;
+    }
+    tesla_maneuver_steer = active;
+    tesla_maneuver_steer_ts = now;
+    tesla_maneuver_permissions(false);
     bool tesla_stock_lkas_now = steering_control_type == tesla_get_steer_ctrl_type(2);  // "LANE_KEEP_ASSIST"
 
     // Only consider rising edges while controls are not allowed
@@ -422,6 +579,9 @@ static void tesla_rx_hook(const CANPacket_t *msg) {
       tesla_stock_lkas = false;
     }
     tesla_stock_lkas_prev = tesla_stock_lkas_now;
+  }
+  if (gas_pressed || brake_pressed) {
+    tesla_maneuver_pending = false;
   }
 }
 
@@ -450,7 +610,7 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
   bool cancel = false;
 
   // Don't send any messages when Autopark is active
-  if (tesla_autopark) {
+  if (tesla_autopark || tesla_maneuver_blocked()) {
     violation = true;
   }
 
@@ -557,7 +717,8 @@ static bool tesla_tx_hook(const CANPacket_t *msg) {
 static bool tesla_fwd_hook(int bus_num, int addr) {
   bool block_msg = false;
 
-  if ((bus_num == 2) && !tesla_stock_ap) {
+  bool passthrough = tesla_stock_ap || tesla_autopark || tesla_maneuver_blocked() || tesla_op_inactive();
+  if ((bus_num == 2) && !passthrough) {
     if (!tesla_autopark) {
       // APS_eacMonitor
       if (addr == 0x27d) {
@@ -572,7 +733,7 @@ static bool tesla_fwd_hook(int bus_num, int addr) {
     }
   }
 
-  if ((bus_num == 2) && (addr == 0x2b9) && (tesla_long_owner == TESLA_LONG_SP) && !tesla_stock_aeb && !tesla_stock_ap) {
+  if ((bus_num == 2) && (addr == 0x2b9) && (tesla_long_owner == TESLA_LONG_SP) && !tesla_stock_aeb && !passthrough) {
     block_msg = true;
   }
   return block_msg;
@@ -619,6 +780,7 @@ static safety_config tesla_init(uint16_t param) {
   tesla_stock_aeb = false;
   tesla_stock_lkas = false;
   tesla_stock_lkas_prev = false;
+  tesla_maneuver_reset();
   // we need to assume Autopark/Summon on startup since DI_state is a low freq msg.
   // this is so that we don't fault if starting while these systems are active
   tesla_autopark = true;
