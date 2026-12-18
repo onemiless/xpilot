@@ -17,8 +17,16 @@ function agnos_init {
   sudo chgrp gpu /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
   sudo chmod 660 /dev/adsprpc-smd /dev/ion /dev/kgsl-3d0
 
+  local installed="$1"
+  if [[ -n "$AGNOS_C3_RUNTIME" && "$installed" =~ ^([0-9]+)[.][0-9]+$ ]] && (( 10#${BASH_REMATCH[1]} >= 20 )); then
+    sudo -n /usr/bin/python3 -I "$DIR/openpilot/sunnypilot/hardware/agnos_runtime.py" || exit 1
+    if [ "$installed" = "$AGNOS_C3_RUNTIME" ]; then
+      return 0
+    fi
+  fi
+
   # Check if AGNOS update is required
-  if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
+  if [ "$installed" != "$AGNOS_VERSION" ]; then
     AGNOS_PY="$DIR/openpilot/common/hardware/comma/agnos.py"
     MANIFEST="$DIR/$AGNOS_MANIFEST_FILE"
     if "$AGNOS_PY" --verify "$MANIFEST"; then
@@ -83,7 +91,7 @@ function launch {
 
   # hardware specific init
   if [ -f /AGNOS ]; then
-    agnos_init
+    agnos_init "$(< /VERSION)"
   fi
 
   # write tmux scrollback to a file

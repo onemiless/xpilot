@@ -102,11 +102,15 @@ def run(output):
       for alteration in ('stock', 'duplicate'):
         def unsafe(h=profile, n=name, edit=alteration):
           parts = json.loads((ROOT / DIRECTORY / ('agnos.json' if edit == 'stock' else n)).read_text())
-          if edit == 'duplicate': parts.append(copy.deepcopy(parts[0]))
-          path = temp / 'unsafe.json'; path.write_text(json.dumps(parts))
+          if edit == 'duplicate':
+            parts.append(copy.deepcopy(parts[0]))
+          path = temp / 'unsafe.json'
+          path.write_text(json.dumps(parts))
           with patch.dict(os.environ, env('tici', h)):
-            try: agnos.load_agnos_manifest(str(path))
-            except UnsafeBootChainManifest: return
+            try:
+              agnos.load_agnos_manifest(str(path))
+            except UnsafeBootChainManifest:
+              return
           raise AssertionError('stock/duplicate boot chain accepted')
         check(f'reject_{profile}_{alteration}', unsafe)
       for partition in required:
@@ -114,29 +118,40 @@ def run(output):
           def damaged(h=profile, n=name, part=partition, edit=change):
             parts = json.loads((ROOT / DIRECTORY / n).read_text())
             entry = next(p for p in parts if p['name'] == part)
-            if edit == 'missing': parts.remove(entry)
-            else: entry[edit] = '0' * 64 if edit == 'hash' else False
-            path = temp / 'damaged.json'; path.write_text(json.dumps(parts))
+            if edit == 'missing':
+              parts.remove(entry)
+            else:
+              entry[edit] = '0' * 64 if edit == 'hash' else False
+            path = temp / 'damaged.json'
+            path.write_text(json.dumps(parts))
             io = []
             with patch.dict(os.environ, env('tici', h)), patch.object(agnos.subprocess, 'run', side_effect=lambda *a, **k: io.append('abctl')), \
                  patch.object(agnos, 'flash_partition', side_effect=lambda *a, **k: io.append('partition')):
-              try: agnos.flash_agnos_update(str(path), 1, logging)
-              except UnsafeBootChainManifest: pass
-              else: raise AssertionError('unsafe boot chain accepted')
+              try:
+                agnos.flash_agnos_update(str(path), 1, logging)
+              except UnsafeBootChainManifest:
+                pass
+              else:
+                raise AssertionError('unsafe boot chain accepted')
             assert not io, io
           check(f'pre_IO_reject_{profile}_{partition}_{change}', damaged)
 
     for physical, profile, manifest in [('tici', 'standard', 'agnos-c3.json'), ('tici', 'c3xl', 'agnos-c3xl.json'),
                                         ('mici', 'standard', 'agnos.json')]:
-      for installed in ('19.7', '19.9'):
-        def update(p=physical, h=profile, m=manifest, old=installed, missing=False):
-          stage = temp / ('stage_' + h + '_' + p + '_' + old + str(missing))
+      versions = ('19.7', '19.9', '20.8') if manifest == 'agnos-c3.json' else ('19.7', '19.9')
+      for installed in versions:
+        def update(p=physical, h=profile, m=manifest, old=installed, missing=False, legacy=False):
+          stage = temp / ('stage_' + h + '_' + p + '_' + old + str(missing) + str(legacy))
           stage.mkdir()
           shutil.copyfile(ROOT / 'launch_env.sh', stage / 'launch_env.sh')
+          if legacy:
+            with (stage / 'launch_env.sh').open('a') as f:
+              f.write('\nunset AGNOS_C3_RUNTIME\n')
           for current in (ROOT / DIRECTORY).glob('agnos*.json'):
             destination = stage / DIRECTORY / current.name
             destination.parent.mkdir(parents=True, exist_ok=True)
-            if not (missing and current.name == m): shutil.copyfile(current, destination)
+            if not (missing and current.name == m):
+              shutil.copyfile(current, destination)
           writes, consistent = [], []
           def validate_only(path, slot, log):
             agnos.load_agnos_manifest(path)
@@ -147,15 +162,30 @@ def run(output):
           exec(updater, namespace)
           with patch.dict(os.environ, env(p, h)), patch.object(agnos, 'get_target_slot_number', return_value=1), \
                patch.object(agnos, 'flash_agnos_update', side_effect=validate_only):
-            if missing:
-              try: namespace['handle_agnos_update']()
-              except FileNotFoundError: pass
-              else: raise AssertionError('missing hardware manifest fell back to stock')
-            else: namespace['handle_agnos_update']()
-          assert writes == ([] if old == '19.9' or missing else [{'manifest': DIRECTORY + m, 'slot': 1}]), writes
-          if old == '19.9': assert not consistent
+            if legacy:
+              try:
+                namespace['handle_agnos_update']()
+              except RuntimeError as e:
+                assert 'Staged release' in str(e)
+              else:
+                raise AssertionError('legacy release would downgrade C3')
+              assert consistent == [False]
+            elif missing:
+              try:
+                namespace['handle_agnos_update']()
+              except FileNotFoundError:
+                pass
+              else:
+                raise AssertionError('missing hardware manifest fell back to stock')
+            else:
+              namespace['handle_agnos_update']()
+          assert writes == ([] if old in ('19.9', '20.8') or missing else [{'manifest': DIRECTORY + m, 'slot': 1}]), writes
+          if old in ('19.9', '20.8') and not legacy:
+            assert not consistent
           return {'installed': old, 'writes_at_stubbed_boundary': writes}
         check(f'actual_OTA_{physical}_{profile}_{installed}', update)
+      if manifest == 'agnos-c3.json':
+        check('reject_legacy_overlay_on_20_8', lambda f=update: f(old='20.8', legacy=True))
       if profile == 'c3xl' or physical == 'tici':
         check(f'missing_{manifest}_never_falls_back', lambda f=update: f(old='19.7', missing=True))
 

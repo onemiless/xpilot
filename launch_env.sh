@@ -16,6 +16,8 @@ export VECLIB_MAXIMUM_THREADS=1
 export QCOM_PRIORITY=12
 
 export AGNOS_VERSION="19.9"
+# Runtime-only exception for an already installed OS. Keep the flash target and manifest paired.
+export AGNOS_C3_RUNTIME=""
 
 export STAGING_ROOT="/data/safe_staging"
 
@@ -36,6 +38,7 @@ if [ "$profile_value" = "c3xl" ]; then
 elif [ -r "${SUNNYPILOT_HARDWARE_MODEL_FILE:-/sys/firmware/devicetree/base/model}" ] && \
      [ "$(tr -d '\000' < "${SUNNYPILOT_HARDWARE_MODEL_FILE:-/sys/firmware/devicetree/base/model}")" = "comma tici" ]; then
   export AGNOS_MANIFEST_FILE="openpilot/common/hardware/comma/agnos-c3.json"
+  AGNOS_C3_RUNTIME="20.8"
 fi
 
 SP_SOURCE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

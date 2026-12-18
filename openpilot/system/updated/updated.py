@@ -192,14 +192,20 @@ def handle_agnos_update() -> None:
   from openpilot.common.hardware.comma.agnos import flash_agnos_update, get_target_slot_number
 
   cur_version = HARDWARE.get_os_version()
-  updated_version, manifest_name = run(
-    ["bash", "-c", 'unset AGNOS_VERSION; source launch_env.sh; printf "%s\\n%s\\n" "$AGNOS_VERSION" "$AGNOS_MANIFEST_FILE"'],
-    OVERLAY_MERGED,
-  ).strip().split("\n", 1)
+  query = r"""
+    unset AGNOS_VERSION AGNOS_C3_RUNTIME
+    source launch_env.sh || exit 1
+    printf "%s\n%s\n%s\n" "${AGNOS_C3_RUNTIME:--}" "$AGNOS_VERSION" "$AGNOS_MANIFEST_FILE"
+  """
+  runtime, updated_version, manifest_name = run(["bash", "-c", query], OVERLAY_MERGED).strip().split("\n", 2)
 
   cloudlog.info(f"AGNOS version check: {cur_version} vs {updated_version}")
-  if cur_version == updated_version:
+  if cur_version == updated_version or (runtime == cur_version == "20.8" and updated_version == "19.9"):
     return
+  # An older overlay would immediately drive the launcher back into the 19.9 updater.
+  if cur_version == "20.8" and (os.getenv("AGNOS_C3_RUNTIME") == cur_version or os.path.basename(manifest_name) == "agnos-c3.json"):
+    set_consistent_flag(False)
+    raise RuntimeError("Staged release does not support the installed C3 OS")
 
   # prevent an openpilot getting swapped in with a mismatched or partially downloaded agnos
   set_consistent_flag(False)

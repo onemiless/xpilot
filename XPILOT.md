@@ -15,7 +15,9 @@
 
 ## 系统版本与硬件镜像
 
-目标系统统一为 **AGNOS 19.9**。`launch_env.sh` 与后台更新器使用同一个硬件清单：C3/tici 的 standard 配置选 `agnos-c3.json`，显式 c3xl 配置优先选 `agnos-c3xl.json`，C3X/tizi 和 C4/mici 选官方 `agnos.json`。三者的 system 条目相同。
+默认刷写目标为 **AGNOS 19.9**。`launch_env.sh` 与后台更新器使用同一个硬件清单：C3/tici 的 standard 配置选 `agnos-c3.json`，显式 c3xl 配置优先选 `agnos-c3xl.json`，C3X/tizi 和 C4/mici 选官方 `agnos.json`。三者的 system 条目相同。
+
+标准 C3 已装 20.8 时，启动器与后台更新器识别同一运行兼容标记，跳过 19.9 降级。后台拒绝缺少兼容标记的旧版 19.9 更新。未提供 20.8 刷写清单。正常启动仍会调用 abctl --set_success，双槽保护实验环境须保留独立启动入口。20 系及以上 GPIO 补初始化要求设备树为 comma tici 且硬件配置文件明确为 standard。管理器启动时检测 modem.service，已启用或运行时由系统接管。
 
 C3/C3XL 保留各自锁定的 mr-one 引导链和写前白名单校验，禁止缺少专用清单时回退官方引导镜像。C3XL 的 Panda、驾驶员监控和音频能力策略不变。系统已为19.9时后台更新跳过刷写。本机检查只证明选择与写前保护；xpilot 的设备构建/运行验证须单独记录。
 
