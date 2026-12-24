@@ -142,6 +142,7 @@ class TeslaFlags(IntFlag):
   LONG_CONTROL = 1
   FSD_14 = 2
   MISSING_DAS_SETTINGS = 4
+  EAP_COEXIST = 8  # Mirror for selfdrived alert callbacks, which receive only CP.
 
   # deprecated flags
   # old 2-bit FW is now dashcammed

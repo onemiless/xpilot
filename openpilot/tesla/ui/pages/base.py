@@ -111,7 +111,7 @@ def params():
 
 
 def set_param(key: str, value) -> None:
-  if editable():
+  if editable(key=key):
     params().put(key, value, block=True)
 
 
@@ -128,7 +128,7 @@ class SettingRow:
       action.set_value(lambda: tr(setting_label(setting, self._value())) if translate else setting_label(setting, self._value()))
       self.item = ListItem(title=title, action_item=action, callback=lambda: edit_text_setting(setting, params(), self.refresh))
     elif self.kind == "toggle":
-      self.item = toggle_item(title, initial_state=bool(self._value()), callback=self._set, enabled=editable)
+      self.item = toggle_item(title, initial_state=bool(self._value()), callback=self._set, enabled=lambda: editable(key=setting.key))
     elif self.kind == "stepper":
       def label():
         value = setting_label(setting, self._value(), ui_state.is_metric)

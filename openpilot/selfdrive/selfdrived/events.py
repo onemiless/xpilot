@@ -4,6 +4,7 @@ import os
 
 from openpilot.cereal import log
 from opendbc.car.structs import car
+from opendbc.car.tesla.values import TeslaFlags
 import openpilot.cereal.messaging as messaging
 from openpilot.common.constants import CV
 from openpilot.common.git import get_short_branch
@@ -197,9 +198,15 @@ def personality_changed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging
   return NormalPermanentAlert(f"Following Distance: {personality}", duration=1.5)
 
 
+def invalid_lkas_no_entry(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  return NoEntryAlert("Yielding to Tesla" if CP.brand == "tesla" and CP.flags & TeslaFlags.EAP_COEXIST else "Invalid LKAS setting")
+
+
 def invalid_lkas_setting_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   text = "Toggle stock LKAS on or off to engage"
   if CP.brand == "tesla":
+    if CP.flags & TeslaFlags.EAP_COEXIST:
+      return NormalPermanentAlert("Yielding to Tesla", "Disengage stock assist before re-engaging")
     text = "Switch to Traffic-Aware Cruise Control to engage"
   return NormalPermanentAlert("Invalid LKAS setting", text)
 
@@ -273,7 +280,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
 
   EventName.invalidLkasSetting: {
     ET.PERMANENT: invalid_lkas_setting_alert,
-    ET.NO_ENTRY: NoEntryAlert("Invalid LKAS setting"),
+    ET.NO_ENTRY: invalid_lkas_no_entry,
   },
 
   EventName.cruiseMismatch: {

@@ -411,6 +411,8 @@ def check_parked_edits(errors: list) -> None:
   for started, gear, engaged, want in ((False, 'drive', False, True), (True, 'park', False, True), (True, 'park', True, False),
                                        (True, 'drive', False, False), (True, 'reverse', False, False)):
     state = types.SimpleNamespace(is_offroad=lambda s=started: not s, engaged=engaged, sm={'carState': types.SimpleNamespace(gearShifter=gear)})
+    if offroad.editable(state, key="TeslaEapCoexist") != (not started):
+      errors.append("O21 Tesla safety parameter editable onroad or locked offroad")
     if offroad.editable(state) != want:
       errors.append(f"O21 editable started={started} gear={gear} engaged={engaged} != {want}")
   for name in ("tesla/ui/pages/plugins.py", "tesla/ui/plugins_page.py", "tesla/ui/pages/base.py", "tesla/ui/settings_page.py"):

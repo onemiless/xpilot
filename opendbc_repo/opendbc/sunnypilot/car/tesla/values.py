@@ -13,6 +13,7 @@ class TeslaFlagsSP(IntFlag):
   MADS_SCREEN_BUTTON_3_FINGER = 4
   MADS_SCREEN_BUTTON_4_FINGER = 8
   MADS_SCREEN_BUTTON_5_FINGER = 16
+  EAP_COEXIST = 32
 
 
 class MadsScreenButtonType:
@@ -27,4 +28,5 @@ class TeslaSafetyFlagsSP:
   MADS_SCREEN_BUTTON_3_FINGER = 2
   MADS_SCREEN_BUTTON_4_FINGER = 4
   MADS_SCREEN_BUTTON_5_FINGER = 8
+  EAP_COEXIST = 32
   STOCK_AP = 16  # xpilot EAP plugin: panda forwards all stock AP frames and blocks openpilot's 0x488/0x2B9/0x27D

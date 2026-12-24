@@ -20,7 +20,8 @@ bool can_set_speed(uint8_t can_number) {
     CANx,
     bus_config[bus_number].can_speed,
     can_loopback,
-    (unsigned int)(can_silent) & (1U << can_number)
+    // Preserve the existing F4 bit mask. can_silent is a bool, not a per-bus field.
+    ((can_silent ? 1U : 0U) & (1U << can_number)) == 1U
   );
   return ret;
 }
@@ -171,6 +172,7 @@ void can_rx(uint8_t can_number) {
       to_send.bus = to_push.bus;
       to_send.data_len_code = to_push.data_len_code;
       (void)memcpy(to_send.data, to_push.data, dlc_to_len[to_push.data_len_code]);
+      safety_fwd_modify_hook(&to_send, bus_fwd_num);
       can_set_checksum(&to_send);
 
       can_send(&to_send, bus_fwd_num, true);

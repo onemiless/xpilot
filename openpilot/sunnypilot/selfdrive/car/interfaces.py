@@ -35,5 +35,5 @@ def setup_interfaces(CI: CarInterfaceBase, params: Params | None = None) -> None
 
 def initialize_params(params) -> list[dict[str, Any]]:
   # upstream sunnypilot Tesla options; xpilot plugins read their own Params in card
-  keys = ["TeslaCoopSteering", "TeslaMadsScreenButton"]
+  keys = ["TeslaEapCoexist", "TeslaCoopSteering", "TeslaMadsScreenButton"]
   return [{k: params.get(k, return_default=True)} for k in keys]

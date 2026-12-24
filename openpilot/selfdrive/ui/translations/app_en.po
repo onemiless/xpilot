@@ -1906,3 +1906,12 @@ msgstr "status"
 #: openpilot/tesla/ui/model_selector.py:55 openpilot/tesla/ui/model_selector.py:59 openpilot/tesla/ui/pages/models.py:105 openpilot/tesla/ui/pages/models.py:200
 msgid "unavailable"
 msgstr "unavailable"
+
+msgid "Tesla EAP Coexist"
+msgstr "Tesla EAP Coexist"
+
+msgid "Yielding to Tesla"
+msgstr "Yielding to Tesla"
+
+msgid "Disengage stock assist before re-engaging"
+msgstr "Disengage stock assist before re-engaging"

@@ -27,7 +27,7 @@ def _params():
 
 
 def _set_param(key, value) -> None:
-  if editable():
+  if editable(key=key):
     _params().put(key, value, block=True)
 
 
@@ -49,7 +49,7 @@ class SettingsList(NavScroller):
       if setting.type is None and setting.range is None and setting.choices is None:
         toggle = BigToggle(label, initial_state=bool(_params().get(setting.key, return_default=True)),
                            toggle_callback=lambda value, k=setting.key: (_set_param(k, value), self.show_event()))
-        toggle.set_enabled(editable)
+        toggle.set_enabled(lambda k=setting.key: editable(key=k))
         self.toggles.append((setting.key, toggle))
         self._scroller.add_widget(toggle)
       else:

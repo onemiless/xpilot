@@ -33,13 +33,6 @@
 #include "board/can.h"
 #include "board/comms_definitions.h"
 
-// These H7-only peripherals are absent on DOS.
-uint16_t spi_error_count = 0U;
-uint16_t sound_output_level = 0U;
-// ponytail: H7 keeps this in no-init SRAM; on DOS it is cleared at boot, so the
-// NMI/HardFault handlers still reset but the cause is not reported in health.
-uint32_t fault_cookie;
-
 #ifndef BOOTSTUB
   #include "board/main_definitions.h"
 #else
@@ -71,6 +64,13 @@ uint32_t fault_cookie;
 #endif
 
 #include "board/stm32f4/llusb.h"
+
+// These H7-only peripherals are absent on DOS.
+uint16_t spi_error_count = 0U;
+uint16_t sound_output_level = 0U;
+// ponytail: H7 keeps this in no-init SRAM; on DOS it is cleared at boot, so the
+// NMI/HardFault handlers still reset but the cause is not reported in health.
+uint32_t fault_cookie;
 
 // unused
 void spi_init(void) {};

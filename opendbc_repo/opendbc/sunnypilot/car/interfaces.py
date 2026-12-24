@@ -82,6 +82,11 @@ def setup_interfaces(CI, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
   _initialize_custom_longitudinal_tuning(CI, CP, CP_SP, params_dict)
   _initialize_coop_steering(CP, CP_SP, params_dict)
   _initialize_tesla_mads_screen_button(CP, CP_SP, params_dict)
+  if CP.brand == 'tesla' and params_dict.get("TeslaEapCoexist") in (True, "1"):
+    from opendbc.car.tesla.values import TeslaFlags
+    CP.flags |= TeslaFlags.EAP_COEXIST.value
+    CP_SP.flags |= TeslaFlagsSP.EAP_COEXIST.value
+    CP_SP.safetyParam |= TeslaSafetyFlagsSP.EAP_COEXIST
 
 
 def _initialize_custom_longitudinal_tuning(CI, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
